@@ -72,7 +72,9 @@ overhead; large counts are where parallelism wins. `bench` prints the curve.
 ## Rendering
 
 - `run` (default `--renderer auto`) — realtime **Gosu window** when the gem is
-  installed: the whole sprite cloud at 60 fps; `q`/Esc quit, space pause,
+  installed: the whole sprite cloud, with the sim stepping once per presented
+  frame. The HUD shows the real frame rate plus separate sim/draw/frame times
+  (p50 and p95); `--fps` sets the budget marker. `q`/Esc quit, space pause,
   `+`/`-` count. On Linux `auto` also needs a display server
   (`DISPLAY`/`WAYLAND_DISPLAY`); with none it says so and paints the terminal
   grid instead. `gem install gosu` — on Linux that wants SDL3 and fontconfig

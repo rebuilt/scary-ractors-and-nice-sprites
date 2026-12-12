@@ -3,6 +3,7 @@
 require "gosu"
 require "tmpdir"
 require_relative "../world"
+require_relative "../metrics"
 require_relative "png"
 
 module Bunnymark
@@ -47,18 +48,25 @@ module Bunnymark
 
       def initialize(world:, strategy:, images:, fps: 60, max_frames: nil, bank: nil)
         super(world.width.to_i, world.height.to_i, false)
+        # Update once per presented frame instead of Gosu's default 60 Hz.
+        # At 60 Hz the sim advances 60 times/s while a high-refresh display
+        # draws faster, which reads as judder; the display is the real cadence.
+        self.update_interval = 0
         @bank = bank
         self.caption = "bunnymark — plain Ruby + Ractors  [q quit · space pause · +/- count]"
         @world = world
         @strategy = strategy
         @images = images
-        @fps = fps
+        @budget_ms = 1000.0 / fps
         @max_frames = max_frames
         @paused = false
         @frames = 0
         @last = now_s
         @snapshots = []
-        @step_ms = 0.0
+        @sim_stats = Metrics.new
+        @draw_stats = Metrics.new
+        @frame_stats = Metrics.new
+        @last_draw_start = nil
         @font = ::Gosu::Font.new(18)
         @key_was = {}
         @on_count_change = nil
@@ -75,7 +83,7 @@ module Bunnymark
         unless @paused
           t0 = now_s
           @snapshots = @strategy.step!(dt, collect: true)
-          @step_ms = (now_s - t0) * 1000
+          @sim_stats.sample(now_s - t0)
         end
 
         @frames += 1
@@ -83,6 +91,12 @@ module Bunnymark
       end
 
       def draw
+        t0 = now_s
+        # Start-to-start: the cadence the player actually sees, including
+        # draw, HUD and any idle time between presented frames.
+        @frame_stats.sample(t0 - @last_draw_start) if @last_draw_start
+        @last_draw_start = t0
+
         draw_rect(0, 0, width, height, BG, 0)
         scale0 = (@world.radius * 2) / Gosu::SPRITE_PX.to_f
         half = @world.radius
@@ -102,16 +116,37 @@ module Bunnymark
             i += 4
           end
         end
-        fps = @step_ms.positive? ? 1000.0 / @step_ms : 0.0
-        status = format("%d sprites · sim %.1f ms/step (%.0f fps)%s",
-                        @world.count, @step_ms, fps, @paused ? " · PAUSED" : "")
-        @font.draw_text(status, 10, 8, 10)
+        @draw_stats.sample(now_s - t0)
+        draw_status
+      end
+
+      # Restart the rolling window after a live sprite-count change so the
+      # HUD does not blend frame times from two different workloads.
+      def reset_stats
+        @sim_stats = Metrics.new
+        @draw_stats = Metrics.new
+        @frame_stats = Metrics.new
+        @last_draw_start = nil
       end
 
       private
 
+      def draw_status
+        fps = @frame_stats.fps
+        over_budget = @frame_stats.p95 * 1000 > @budget_ms
+        line1 = format("%d sprites · %s x%d · %.0f fps%s",
+                       @world.count, @strategy.class.name.split("::").last.downcase,
+                       @strategy.workers, fps, @paused ? " · PAUSED" : "")
+        line2 = format("sim %.1f · draw %.1f · frame %.1f ms (p50) · p95 %.1f ms",
+                       @sim_stats.p50 * 1000, @draw_stats.p50 * 1000,
+                       @frame_stats.p50 * 1000, @frame_stats.p95 * 1000)
+        line2 += format(" · over %.0f ms budget", @budget_ms) if over_budget
+        @font.draw_text(line1, 10, 8, 10)
+        @font.draw_text(line2, 10, 30, 10, 1, 1, over_budget ? 0xffff7777 : 0xffe8e8e8)
+      end
+
       def now_s
-        ::Gosu.milliseconds / 1000.0
+        Process.clock_gettime(Process::CLOCK_MONOTONIC)
       end
 
       def edge?(key)

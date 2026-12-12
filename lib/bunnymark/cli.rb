@@ -67,7 +67,8 @@ module Bunnymark
               --frames N                     render frame count (default: 60)
               --out DIR                      render output dir (default: render)
               --size WxH                     world size (default: 1600x900)
-              --fps N                        run-mode target FPS (default: 60)
+              --fps N                        target frame rate: terminal pacing,
+                                             Gosu budget marker (default: 60)
               --renderer auto|gosu|terminal  run-mode renderer (default: auto:
                                             gosu window when the gem is there)
               --sprite PATH                  use one PNG as every sprite
@@ -240,6 +241,13 @@ module Bunnymark
           warn "gosu not installed — `gem install gosu` first"
           return 1
         end
+        unless display_present?
+          # Gosu 1.5 needs a real GL-capable video target; SDL's dummy driver
+          # cannot create the window, so fall back like `auto` instead of
+          # raising out of the middle of window construction.
+          warn "no display server (set DISPLAY or WAYLAND_DISPLAY) — using terminal renderer"
+          return run_terminal(world, strat)
+        end
         run_gosu(world, strat)
       when :terminal
         run_terminal(world, strat)
@@ -298,6 +306,7 @@ module Bunnymark
         win.world = new_world
         win.strategy = new_strat
         win.images = images.call
+        win.reset_stats
         strat.close
         strat = new_strat
       end
@@ -351,9 +360,11 @@ module Bunnymark
             when "+".ord, "=".ord
               count = [ (count * 1.2).to_i, MAX_SPRITES ].min
               rebuild!(count, strat) { |w, s| world = w; strat = s }
+              metrics.reset! # don't blend frame times across sprite counts
             when "-".ord
               count = [ (count / 1.2).to_i, 100 ].max
               rebuild!(count, strat) { |w, s| world = w; strat = s }
+              metrics.reset!
             end
           end
 
