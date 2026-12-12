@@ -3,4 +3,7 @@
 *.gif
 .openclaw/
 tmp/
+.gems/
+result
+result-*
 .DS_Store
